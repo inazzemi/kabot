@@ -45,12 +45,17 @@ export function mockOutbound(opts: { fail?: (c: BotCall) => boolean } = {}) {
     const platform: Platform | null = url.hostname === "api.telegram.org" ? "telegram" : url.hostname === "tapi.bale.ai" ? "bale" : null;
     if (!platform) throw new Error(`unexpected fetch to ${url.href}`);
     const method = url.pathname.split("/").pop()!;
-    const payload = init?.body ? JSON.parse(String(init.body)) : {};
+    const payload =
+      init?.body instanceof FormData
+        ? Object.fromEntries([...init.body.entries()].map(([k, v]) => [k, typeof v === "string" ? v : { name: (v as File).name, size: (v as File).size, type: (v as File).type }]))
+        : init?.body
+          ? JSON.parse(String(init.body))
+          : {};
     const record = { platform, method, payload };
     calls.push(record);
     if (opts.fail?.(record)) return Response.json({ ok: false, error_code: 403, description: "Forbidden: bot was blocked by the user" }, { status: 403 });
     const result =
-      method === "sendMessage"
+      method === "sendMessage" || method === "sendDocument" || method === "sendPhoto"
         ? { message_id: nextId++ }
         : method === "getMe"
           ? { id: 1, is_bot: true, username: `${platform}_kabot_bot` }

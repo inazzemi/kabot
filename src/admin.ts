@@ -1,9 +1,13 @@
 import { createBotApi } from "./bot/api";
 import { webhookHeaderSecret, webhookPathSecret } from "./bot/webhook";
 import { timingSafeEqual } from "./crypto";
+import { emailSite, ingestEmail } from "./email";
 import { configuredBots, requireSecret, type Env, type Platform } from "./env";
 import { bearer, HttpError, json, readJson } from "./http";
 import { createPairingCode, getSite, issueApiKey, revokeApiKey, siteColumns, SITE_ID, toSite, type SiteRow } from "./sites";
+
+/** Cloudflare Email Routing's own message size limit. */
+const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
 
 const BOT_COMMANDS = [
   { command: "inbox", description: "Unread messages" },
@@ -54,6 +58,16 @@ export async function handleAdmin(request: Request, env: Env, path: string[]): P
   const secret = requireSecret(env);
   const method = request.method;
   const [resource, id, sub] = path;
+
+  // Imports one raw RFC 822 email into EMAIL_SITE_ID, for mail that arrived before routing was set up.
+  if (resource === "email" && id === "import" && !sub && method === "POST") {
+    const site = await emailSite(env);
+    if (!site) throw new HttpError(409, "not_configured", "EMAIL_SITE_ID does not name an existing site.");
+    const raw = await request.arrayBuffer();
+    if (!raw.byteLength || raw.byteLength > MAX_IMPORT_BYTES) throw new HttpError(400, "bad_request", "Send one raw email of at most 25 MB.");
+    const result = await ingestEmail(env, site, raw);
+    return json(result.duplicate ? 200 : 201, { ok: true, ...result });
+  }
 
   if (resource === "sites" && !id) {
     if (method === "GET") {

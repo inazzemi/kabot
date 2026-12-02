@@ -26,6 +26,8 @@ export type MessageRow = {
   /** Set for messages that arrived by email. */
   subject: string;
   email_message_id: string | null;
+  /** The email's Date header, as ISO-8601 UTC. */
+  email_date: string | null;
 };
 
 export type SubmitContext = {
@@ -105,6 +107,7 @@ export function messageScreen(platform: Platform, site: Pick<SiteRow, "name">, m
     `From: ${m.name ? f.b(m.name) : "Anonymous"}${m.email ? ` ${f.esc(`<${m.email}>`)}` : ""}`,
     ...(m.subject ? [`Subject: ${f.b(m.subject)}`] : []),
     ...(m.page ? [`Page: ${f.esc(m.page)}`] : []),
+    ...(m.email_date ? [`Sent: ${f.esc(m.email_date.replace("T", " ").slice(0, 16))} UTC`] : []),
     `At: ${f.esc(m.created_at.replace("T", " ").slice(0, 16))} UTC${viaEmail ? " · via email" : m.source === "server" ? " · via API" : ""}`,
     "",
     f.esc(body),

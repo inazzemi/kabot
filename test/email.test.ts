@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { htmlToText, senderAllowed } from "../src/email";
 import type { Env } from "../src/env";
 import worker from "../src/index";
-import { env, mockOutbound, pairedSite } from "./helpers";
+import { admin, BASE, call, env, mockOutbound, pairedSite } from "./helpers";
 
 let out: ReturnType<typeof mockOutbound>;
 beforeEach(() => (out = mockOutbound()));
@@ -116,6 +116,95 @@ describe("email", () => {
     expect(text).not.toContain("bad()");
     expect(text).toContain("truncated");
     expect(text.length).toBeLessThanOrEqual(4000);
+  });
+});
+
+function b64(bytes: number, fill = 65) {
+  const data = new Uint8Array(bytes).fill(fill);
+  let bin = "";
+  for (const b of data) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/.{76}/g, "$&\n");
+}
+
+function withAttachments(id: string) {
+  return [
+    "From: Ali Rezaei <ali@partner.example>",
+    "To: info@corp.example",
+    "Subject: Contract",
+    `Message-ID: <${id}@partner.example>`,
+    "Date: Sun, 29 Nov 2026 08:15:00 +0000",
+    'Content-Type: multipart/mixed; boundary="b1"',
+    "",
+    "--b1",
+    "Content-Type: text/plain; charset=utf-8",
+    "",
+    "Contract attached.",
+    "--b1",
+    'Content-Type: application/pdf; name="contract.pdf"',
+    'Content-Disposition: attachment; filename="contract.pdf"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    b64(2000),
+    "--b1",
+    'Content-Type: image/png; name="logo.png"',
+    "Content-Disposition: inline",
+    "Content-ID: <logo>",
+    "Content-Transfer-Encoding: base64",
+    "",
+    b64(500),
+    "--b1",
+    'Content-Type: image/jpeg; name="photo.jpg"',
+    'Content-Disposition: attachment; filename="photo.jpg"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    b64(3000),
+    "--b1--",
+    "",
+  ].join("\n");
+}
+
+describe("attachments and import", () => {
+  it("sends files as replies and skips small inline images", async () => {
+    const site = await pairedSite("telegram", 4201);
+    out.clear();
+    await deliver(mail(withAttachments(crypto.randomUUID())), { EMAIL_SITE_ID: site.id });
+
+    const [msg] = out.sent();
+    expect(msg.payload.text).toContain("📎 contract.pdf, photo.jpg");
+    expect(msg.payload.text).toContain("Sent: 2026-11-29 08:15 UTC");
+    const doc = out.sent("sendDocument");
+    const photo = out.sent("sendPhoto");
+    expect(doc).toHaveLength(1);
+    expect(photo).toHaveLength(1);
+    expect(doc[0].payload.document).toMatchObject({ name: "contract.pdf", size: 2000, type: "application/pdf" });
+    expect(photo[0].payload.photo).toMatchObject({ name: "photo.jpg", size: 3000 });
+    expect(JSON.parse(doc[0].payload.reply_parameters).message_id).toBeTypeOf("number");
+    expect(doc[0].payload.chat_id).toBe("4201");
+  });
+
+  it("imports a raw email through the admin API once", async () => {
+    const site = await pairedSite("telegram", 4202);
+    out.clear();
+    const raw = withAttachments("imported-1");
+    const post = () =>
+      call("/admin/email/import", { method: "POST", headers: { authorization: `Bearer ${env.ADMIN_TOKEN}`, "content-type": "message/rfc822" }, body: raw });
+
+    const original = env.EMAIL_SITE_ID;
+    (env as any).EMAIL_SITE_ID = site.id;
+    try {
+      const first = await post();
+      expect(first.status).toBe(201);
+      expect(await first.json()).toMatchObject({ ok: true, duplicate: false, attachments: 2 });
+      const again = await post();
+      expect(again.status).toBe(200);
+      expect(await again.json()).toMatchObject({ duplicate: true });
+      expect(out.sent()).toHaveLength(1);
+
+      const anon = await call("/admin/email/import", { method: "POST", body: raw });
+      expect(anon.status).toBe(401);
+    } finally {
+      (env as any).EMAIL_SITE_ID = original;
+    }
   });
 });
 

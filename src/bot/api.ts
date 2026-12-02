@@ -14,9 +14,13 @@ export class BotApiError extends Error {
 export type InlineButton = { text: string; callback_data?: string; url?: string };
 export type InlineKeyboard = { inline_keyboard: InlineButton[][] };
 
+export type UploadFile = { field: string; name: string; type: string; data: ArrayBuffer };
+
 export type BotApi = {
   platform: BotConfig["platform"];
   call<T = unknown>(method: string, payload: Record<string, unknown>): Promise<T>;
+  /** Sends a file with multipart/form-data, for sendDocument and sendPhoto. */
+  upload<T = unknown>(method: string, fields: Record<string, unknown>, file: UploadFile): Promise<T>;
 };
 
 /**
@@ -25,25 +29,29 @@ export type BotApi = {
  */
 export function createBotApi(bot: BotConfig): BotApi {
   const base = `${bot.apiBase}/bot${bot.token}`;
+  async function send<T>(method: string, init: RequestInit): Promise<T> {
+    const res = await fetch(`${base}/${method}`, { method: "POST", ...init });
+    const data = (await res.json().catch(() => null)) as
+      | { ok: true; result: T }
+      | { ok: false; error_code?: number; description?: string }
+      | null;
+    if (!data || !data.ok) {
+      const code = data && !data.ok && data.error_code ? data.error_code : res.status;
+      const description = (data && !data.ok && data.description) || "no response";
+      // Never include the URL: it contains the bot token.
+      throw new BotApiError(method, code, description.slice(0, 200));
+    }
+    return data.result;
+  }
+
   return {
     platform: bot.platform,
-    async call<T>(method: string, payload: Record<string, unknown>): Promise<T> {
-      const res = await fetch(`${base}/${method}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = (await res.json().catch(() => null)) as
-        | { ok: true; result: T }
-        | { ok: false; error_code?: number; description?: string }
-        | null;
-      if (!data || !data.ok) {
-        const code = data && !data.ok && data.error_code ? data.error_code : res.status;
-        const description = (data && !data.ok && data.description) || "no response";
-        // Never include the URL: it contains the bot token.
-        throw new BotApiError(method, code, description.slice(0, 200));
-      }
-      return data.result;
+    call: (method, payload) => send(method, { headers: { "content-type": "application/json" }, body: JSON.stringify(payload) }),
+    upload(method, fields, file) {
+      const form = new FormData();
+      for (const [key, value] of Object.entries(fields)) form.append(key, typeof value === "string" ? value : JSON.stringify(value));
+      form.append(file.field, new Blob([file.data], { type: file.type }), file.name);
+      return send(method, { body: form });
     },
   };
 }

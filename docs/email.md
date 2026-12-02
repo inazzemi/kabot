@@ -50,9 +50,20 @@ The corporate mailbox stays where it is. Its provider keeps filtering spam and o
 ## What arrives
 
 - Sender name and address, subject, and the plain-text body (HTML-only email is converted to text).
-- Attachment names after a 📎; the files themselves are not sent.
+- Attachments as files, sent as replies under the email: images as photos, everything else as documents. Small inline images such as signature logos are skipped, and at most 20 files are sent per email. Files are not stored, so if sending one fails it is not retried.
+- The email's own date on a **Sent** line.
 - Long bodies are cut to 3,000 characters in the chat. The full body, up to 20,000 characters, stays in D1.
 - Each `Message-ID` is stored once, so Email Routing retries do not post an email twice.
 
 > [!WARNING]
 > Anyone who learns the routing address can post to your chat. Use an address that is hard to guess, or set `EMAIL_ALLOWED_SENDERS`.
+
+## Import older email
+
+Forwarding only covers new mail. To send what is already in the mailbox, run the import script on your own computer with Python 3. It reads the mailbox over IMAP, leaves every message unread, and posts each email to `POST /admin/email/import`, oldest first:
+
+```bash
+python scripts/import-imap.py --host mail.example.com --user me@example.com --days 3   --url https://kabot.<your-subdomain>.workers.dev --token-file admin-token.txt
+```
+
+It asks for the mailbox password in the terminal and does not store it. Add `--dry-run` to list the emails first, `--folder` for another folder, and `--insecure` if the mail server's certificate is not valid. Running it again skips email kabot already has.
