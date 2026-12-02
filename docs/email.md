@@ -39,6 +39,27 @@ The corporate mailbox stays where it is. Its provider keeps filtering spam and o
 
 5. **Forward the corporate mailbox** to that address with a forwarding rule in its provider (Gmail, Microsoft 365, cPanel, Zimbra and so on). Some providers send a confirmation email first; it arrives in Telegram like any other email, so open the link from there.
 
+## Or poll the mailbox over IMAP
+
+Forwarding can fail: when a mail server forwards email from an outside sender, Email Routing may reject it for failing SPF. Instead, the Worker can read the mailbox itself every minute over IMAP with TLS:
+
+```toml
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+EMAIL_SITE_ID = "corp-mail"
+IMAP_HOST = "mail.example.com"
+IMAP_USERS = "info@example.com, sales@example.com"
+```
+
+```bash
+npx wrangler secret put IMAP_PASSWORD_1   # password of the first user in IMAP_USERS
+npx wrangler secret put IMAP_PASSWORD_2   # and so on
+```
+
+The folder is opened read-only and messages are fetched with `BODY.PEEK`, so they stay unread. The first run only records the newest message; from then on each new email is posted once. Up to 10 emails per mailbox are taken per minute. The server needs a valid TLS certificate. `IMAP_PORT` (default 993) and `IMAP_FOLDER` (default `INBOX`) are optional. Forwarding and polling can run together: an email that arrives both ways is posted once.
+
 ## Variables
 
 | Variable | Description |

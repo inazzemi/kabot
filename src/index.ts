@@ -1,6 +1,7 @@
 import { handleAdmin } from "./admin";
 import { handleWebhook } from "./bot/webhook";
 import { receiveEmail } from "./email";
+import { imapAccounts, pollImap } from "./imap";
 import { PLATFORMS, type Env, type Platform } from "./env";
 import { bearer, clientIp, errorResponse, HttpError, json, readJson } from "./http";
 import { maintenance, submitMessage } from "./messages";
@@ -98,12 +99,18 @@ export default {
     await receiveEmail(message, env);
   },
 
-  async scheduled(_controller, env, ctx): Promise<void> {
-    ctx.waitUntil(
-      maintenance(env).then(
-        (r) => console.log("maintenance", JSON.stringify(r)),
-        (e) => console.error("maintenance_failed", String(e)),
-      ),
-    );
+  async scheduled(controller, env, ctx): Promise<void> {
+    if (imapAccounts(env).length) {
+      ctx.waitUntil(pollImap(env).then((r) => console.log("imap", JSON.stringify(r))));
+    }
+    // With a per-minute trigger for IMAP, maintenance still runs every 10 minutes.
+    if (new Date(controller.scheduledTime).getUTCMinutes() % 10 === 0) {
+      ctx.waitUntil(
+        maintenance(env).then(
+          (r) => console.log("maintenance", JSON.stringify(r)),
+          (e) => console.error("maintenance_failed", String(e)),
+        ),
+      );
+    }
   },
 } satisfies ExportedHandler<Env>;

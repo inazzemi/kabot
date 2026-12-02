@@ -32,6 +32,15 @@ export type Env = {
 
   /** "fa" shows message screens in Persian with Tehran time. Default English. */
   LANGUAGE?: string;
+
+  /** IMAP server polled every minute for new email, as an alternative to forwarding. */
+  IMAP_HOST?: string;
+  /** IMAP over TLS port. Default 993. */
+  IMAP_PORT?: string;
+  /** Comma-separated mailbox users. The Nth one's password is the secret IMAP_PASSWORD_N. */
+  IMAP_USERS?: string;
+  /** Folder to poll. Default INBOX. */
+  IMAP_FOLDER?: string;
 };
 
 export const DEFAULT_API_BASE: Record<Platform, string> = {

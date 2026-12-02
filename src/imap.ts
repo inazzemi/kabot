@@ -1,0 +1,221 @@
+import { connect } from "cloudflare:sockets";
+import { emailSite, ingestEmail } from "./email";
+import { intVar, type Env } from "./env";
+
+/**
+ * A minimal IMAP4rev1 client: enough to log in, open a folder read-only,
+ * search by UID and fetch raw messages. Literals ({n}) are read as bytes, so
+ * message bodies arrive unchanged.
+ */
+export class ImapClient {
+  private reader: ReadableStreamDefaultReader<Uint8Array>;
+  private writer: WritableStreamDefaultWriter<Uint8Array>;
+  private buffer = new Uint8Array(0);
+  private tag = 0;
+
+  constructor(readable: ReadableStream<Uint8Array>, writable: WritableStream<Uint8Array>) {
+    this.reader = readable.getReader();
+    this.writer = writable.getWriter();
+  }
+
+  private async fill(): Promise<void> {
+    const { value, done } = await this.reader.read();
+    if (done) throw new Error("IMAP connection closed");
+    const next = new Uint8Array(this.buffer.length + value.length);
+    next.set(this.buffer);
+    next.set(value, this.buffer.length);
+    this.buffer = next;
+  }
+
+  private async readLine(): Promise<string> {
+    for (;;) {
+      const end = this.buffer.findIndex((b, i) => b === 13 && this.buffer[i + 1] === 10);
+      if (end >= 0) {
+        const line = latin1(this.buffer.subarray(0, end));
+        this.buffer = this.buffer.slice(end + 2);
+        return line;
+      }
+      await this.fill();
+    }
+  }
+
+  private async readBytes(n: number): Promise<Uint8Array> {
+    while (this.buffer.length < n) await this.fill();
+    const bytes = this.buffer.slice(0, n);
+    this.buffer = this.buffer.slice(n);
+    return bytes;
+  }
+
+  /** Reads the server greeting. */
+  async greeting(): Promise<void> {
+    const line = await this.readLine();
+    if (!/^\* (OK|PREAUTH)/i.test(line)) throw new Error(`IMAP greeting: ${line.slice(0, 120)}`);
+  }
+
+  /** Sends a command and collects untagged lines and literals until its tagged reply. */
+  async command(text: string): Promise<{ lines: string[]; literals: Uint8Array[] }> {
+    const tag = `K${++this.tag}`;
+    await this.writer.write(new TextEncoder().encode(`${tag} ${text}\r\n`));
+    const lines: string[] = [];
+    const literals: Uint8Array[] = [];
+    for (;;) {
+      let line = await this.readLine();
+      // A line ending in {n} is followed by n raw bytes, then the rest of the line.
+      for (let m = line.match(/\{(\d+)\}$/); m; m = line.match(/\{(\d+)\}$/)) {
+        literals.push(await this.readBytes(Number(m[1])));
+        line = `${line.slice(0, -m[0].length)}\0${await this.readLine()}`;
+      }
+      if (line.startsWith(`${tag} `)) {
+        const status = line.slice(tag.length + 1);
+        if (!/^OK/i.test(status)) throw new Error(`IMAP ${text.split(" ")[0]} failed: ${status.slice(0, 160)}`);
+        return { lines, literals };
+      }
+      lines.push(line);
+    }
+  }
+
+  async login(user: string, password: string): Promise<void> {
+    await this.command(`LOGIN ${quote(user)} ${quote(password)}`);
+  }
+
+  /** Opens a folder read-only, so nothing is marked as read. */
+  async examine(folder: string): Promise<{ uidValidity: number; uidNext: number }> {
+    const { lines } = await this.command(`EXAMINE ${quote(folder)}`);
+    const find = (key: string) => Number(lines.join("\n").match(new RegExp(`\\[${key} (\\d+)\\]`, "i"))?.[1] ?? 0);
+    return { uidValidity: find("UIDVALIDITY"), uidNext: find("UIDNEXT") };
+  }
+
+  /** UIDs greater than `after`, oldest first. */
+  async uidsAfter(after: number): Promise<number[]> {
+    const { lines } = await this.command(`UID SEARCH UID ${after + 1}:*`);
+    const uids = lines
+      .filter((l) => /^\* SEARCH/i.test(l))
+      .flatMap((l) => l.slice(8).trim().split(/\s+/))
+      .map(Number)
+      // "n:*" always matches the newest message, even when its UID is lower than n.
+      .filter((u) => Number.isSafeInteger(u) && u > after);
+    return [...new Set(uids)].sort((a, b) => a - b);
+  }
+
+  /** The raw RFC 822 message with this UID, without setting \Seen. */
+  async fetchRaw(uid: number): Promise<Uint8Array | null> {
+    const { literals } = await this.command(`UID FETCH ${uid} (UID BODY.PEEK[])`);
+    return literals[0] ?? null;
+  }
+
+  async logout(): Promise<void> {
+    try {
+      await this.command("LOGOUT");
+    } catch {
+      // The server may close the connection before replying.
+    }
+  }
+}
+
+function latin1(bytes: Uint8Array): string {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return s;
+}
+
+/** An IMAP quoted string. */
+export function quote(value: string): string {
+  return `"${value.replace(/[\\"]/g, (c) => `\\${c}`)}"`;
+}
+
+export type ImapAccount = { user: string; password: string; host: string; port: number; folder: string };
+
+/** IMAP_USERS lists mailboxes; the Nth one's password is the secret IMAP_PASSWORD_N. */
+export function imapAccounts(env: Env): ImapAccount[] {
+  const host = env.IMAP_HOST?.trim();
+  if (!host) return [];
+  const port = intVar(env.IMAP_PORT, 993);
+  const folder = env.IMAP_FOLDER?.trim() || "INBOX";
+  const vars = env as unknown as Record<string, string | undefined>;
+  return (env.IMAP_USERS ?? "")
+    .split(",")
+    .map((u) => u.trim())
+    .filter(Boolean)
+    .flatMap((user, i) => {
+      const password = vars[`IMAP_PASSWORD_${i + 1}`];
+      return password ? [{ user, password, host, port, folder }] : [];
+    });
+}
+
+type State = { account: string; uid_validity: number; last_uid: number };
+
+/** Most emails taken per mailbox per run, so one run stays short; the rest wait for the next minute. */
+const PER_RUN = 10;
+
+/**
+ * Checks one mailbox for email newer than the last UID seen and ingests it.
+ * The first run only records where the mailbox is, so history is not posted;
+ * use scripts/import-imap.py for older email.
+ */
+export async function pollAccount(env: Env, account: ImapAccount, open = openSocket): Promise<{ ingested: number }> {
+  const site = await emailSite(env);
+  if (!site) throw new Error("EMAIL_SITE_ID does not name an existing site.");
+  const key = `${account.user}@${account.host}/${account.folder}`;
+  const client = await open(account);
+  try {
+    await client.greeting();
+    await client.login(account.user, account.password);
+    const { uidValidity, uidNext } = await client.examine(account.folder);
+    const state = await env.DB.prepare("SELECT * FROM imap_state WHERE account = ?").bind(key).first<State>();
+
+    if (!state || state.uid_validity !== uidValidity) {
+      // New mailbox, or the server renumbered it: start from now.
+      const start = Math.max(0, (uidNext || 1) - 1);
+      await saveState(env, key, uidValidity, start, null);
+      return { ingested: 0 };
+    }
+
+    let last = state.last_uid;
+    let ingested = 0;
+    for (const uid of (await client.uidsAfter(last)).slice(0, PER_RUN)) {
+      const raw = await client.fetchRaw(uid);
+      if (raw) {
+        await ingestEmail(env, site, raw.buffer as ArrayBuffer);
+        ingested++;
+      }
+      last = uid;
+      await saveState(env, key, uidValidity, last, null);
+    }
+    if (!ingested) await saveState(env, key, uidValidity, last, null);
+    return { ingested };
+  } catch (error) {
+    await env.DB.prepare("UPDATE imap_state SET error = ?, checked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE account = ?")
+      .bind(String(error instanceof Error ? error.message : error).slice(0, 300), key)
+      .run();
+    throw error;
+  } finally {
+    await client.logout();
+  }
+}
+
+async function saveState(env: Env, key: string, uidValidity: number, lastUid: number, error: string | null): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO imap_state (account, uid_validity, last_uid, error, checked_at) VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+     ON CONFLICT (account) DO UPDATE SET uid_validity = excluded.uid_validity, last_uid = excluded.last_uid, error = excluded.error, checked_at = excluded.checked_at`,
+  )
+    .bind(key, uidValidity, lastUid, error)
+    .run();
+}
+
+async function openSocket(account: ImapAccount): Promise<ImapClient> {
+  const socket = connect({ hostname: account.host, port: account.port }, { secureTransport: "on", allowHalfOpen: false });
+  return new ImapClient(socket.readable, socket.writable);
+}
+
+/** Polls every configured mailbox. Runs from the cron trigger. */
+export async function pollImap(env: Env): Promise<Record<string, number | string>> {
+  const result: Record<string, number | string> = {};
+  for (const account of imapAccounts(env)) {
+    try {
+      result[account.user] = (await pollAccount(env, account)).ingested;
+    } catch (error) {
+      result[account.user] = `error: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+  return result;
+}
