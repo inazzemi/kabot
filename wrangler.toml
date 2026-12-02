@@ -32,6 +32,10 @@ crons = ["*/10 * * * *"]
 [vars]
 DAILY_LIMIT_PER_IP = "20"
 RETENTION_DAYS = "0"
+# Email to Telegram (docs/email.md). Set EMAIL_SITE_ID to the site whose chats receive email.
+# EMAIL_SITE_ID = "corp-mail"
+# EMAIL_ALLOWED_SENDERS = "@corp.example"
+# EMAIL_FORWARD_TO = "inbox@corp.example"
 
 [observability]
 enabled = true

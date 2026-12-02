@@ -68,6 +68,7 @@
     "@vitest/snapshot": "^4.1.12",
     "github-slugger": "^2.0.0",
     "marked": "^18.2.0",
+    "postal-mime": "^4.2.1",
     "react": "^19.3.1",
     "shiki": "^4.6.0",
     "typescript": "^5.9.3",

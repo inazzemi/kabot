@@ -31,6 +31,7 @@ visitor ──► website ──► kabot Worker ──► Telegram / Bale ─�
 - **Three ways to send:** a one-line widget, a React component, or `@mtnaskari/kabot/client` with an API key from Node.js, Workers, Deno or Bun.
 - **Spam protection:** Turnstile, a honeypot, per-IP rate limits, a daily cap and an allow list per site.
 - **Telegram and Bale**, separately or together, to private chats and groups.
+- **Email to chat:** forward a mailbox through Cloudflare Email Routing and read every email in Telegram ([guide](docs/email.md)).
 - **An inbox in the chat:** mark read, archive and list unread messages without leaving Telegram.
 - **One deployment, many sites**, each with its own origins, key and recipients.
 - **Nothing is lost:** messages are stored before delivery, and failed deliveries are retried.

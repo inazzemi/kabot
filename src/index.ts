@@ -1,5 +1,6 @@
 import { handleAdmin } from "./admin";
 import { handleWebhook } from "./bot/webhook";
+import { receiveEmail } from "./email";
 import { PLATFORMS, type Env, type Platform } from "./env";
 import { bearer, clientIp, errorResponse, HttpError, json, readJson } from "./http";
 import { maintenance, submitMessage } from "./messages";
@@ -91,6 +92,10 @@ export default {
     } catch (error) {
       return errorResponse(error);
     }
+  },
+
+  async email(message, env, _ctx): Promise<void> {
+    await receiveEmail(message, env);
   },
 
   async scheduled(_controller, env, ctx): Promise<void> {

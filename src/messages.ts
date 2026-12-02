@@ -23,6 +23,9 @@ export type MessageRow = {
   notified_at: string | null;
   notify_error: string | null;
   created_at: string;
+  /** Set for messages that arrived by email. */
+  subject: string;
+  email_message_id: string | null;
 };
 
 export type SubmitContext = {
@@ -89,15 +92,22 @@ export async function submitMessage(ctx: SubmitContext, input: Record<string, un
 
 const STATUS_LABEL: Record<MessageStatus, string> = { new: "🔵 New", read: "✅ Read", archived: "🗄 Archived" };
 
+/** Room left for the body in one chat message once headers and escaping are added. */
+const BODY_PREVIEW = 3000;
+
 export function messageScreen(platform: Platform, site: Pick<SiteRow, "name">, m: MessageRow): Screen {
   const f = formatter(platform);
+  const viaEmail = m.email_message_id != null;
+  // Cut before escaping, so clip() never splits an HTML entity.
+  const body = m.body.length > BODY_PREVIEW ? `${m.body.slice(0, BODY_PREVIEW)}\n… (truncated, ${m.body.length} characters)` : m.body;
   const lines = [
-    `📬 ${f.b(site.name)} · #${m.id} · ${STATUS_LABEL[m.status]}`,
+    `${viaEmail ? "📧" : "📬"} ${f.b(site.name)} · #${m.id} · ${STATUS_LABEL[m.status]}`,
     `From: ${m.name ? f.b(m.name) : "Anonymous"}${m.email ? ` ${f.esc(`<${m.email}>`)}` : ""}`,
+    ...(m.subject ? [`Subject: ${f.b(m.subject)}`] : []),
     ...(m.page ? [`Page: ${f.esc(m.page)}`] : []),
-    `At: ${f.esc(m.created_at.replace("T", " ").slice(0, 16))} UTC${m.source === "server" ? " · via API" : ""}`,
+    `At: ${f.esc(m.created_at.replace("T", " ").slice(0, 16))} UTC${viaEmail ? " · via email" : m.source === "server" ? " · via API" : ""}`,
     "",
-    f.esc(m.body),
+    f.esc(body),
   ];
 
   const actions =

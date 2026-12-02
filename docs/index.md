@@ -9,6 +9,7 @@ New here? **[Get started](getting-started.md)**. It takes about fifteen minutes 
 - [Get started](getting-started.md): create a bot, deploy, add a site, link your chat.
 - [Telegram](telegram.md): the bot, private chats and groups, buttons and commands.
 - [Bale](bale.md): use Bale instead of, or alongside, Telegram.
+- [Email](email.md): receive email through Cloudflare Email Routing in the same chats.
 
 ## Send messages
 

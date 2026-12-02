@@ -46,6 +46,9 @@ Variables are set in `wrangler.toml` under `[vars]` and take effect on the next 
 | `RETENTION_DAYS` | `0` | Archived messages older than this many days are deleted. `0` keeps everything. New and read messages are never deleted. |
 | `TELEGRAM_API_BASE` | `https://api.telegram.org` | Telegram Bot API address. |
 | `BALE_API_BASE` | `https://tapi.bale.ai` | Bale Bot API address. |
+| `EMAIL_SITE_ID` | unset | Site that receives [email](email.md). Unset rejects all email. |
+| `EMAIL_ALLOWED_SENDERS` | unset | Comma-separated envelope senders or `@domains` allowed to send email. Unset allows all. |
+| `EMAIL_FORWARD_TO` | unset | Verified Email Routing destination that also gets a copy of each email. |
 
 Example:
 

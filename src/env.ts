@@ -22,6 +22,13 @@ export type Env = {
   DAILY_LIMIT_PER_IP?: string;
   /** Delete archived messages older than this many days. 0 or unset keeps them. */
   RETENTION_DAYS?: string;
+
+  /** Site that receives email from Cloudflare Email Routing. Unset rejects all email. */
+  EMAIL_SITE_ID?: string;
+  /** Optional verified Email Routing destination that also gets a copy of every email. */
+  EMAIL_FORWARD_TO?: string;
+  /** Optional comma-separated envelope senders or @domains allowed to send email. Empty allows all. */
+  EMAIL_ALLOWED_SENDERS?: string;
 };
 
 export const DEFAULT_API_BASE: Record<Platform, string> = {

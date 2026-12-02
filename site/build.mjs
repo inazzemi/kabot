@@ -28,7 +28,7 @@ export const SITE = {
 
 /** Sidebar order. Every page in docs/ must appear here. */
 export const NAV = [
-  { group: "Start", items: [["index", "Overview"], ["getting-started", "Get started"], ["telegram", "Telegram"], ["bale", "Bale"]] },
+  { group: "Start", items: [["index", "Overview"], ["getting-started", "Get started"], ["telegram", "Telegram"], ["bale", "Bale"], ["email", "Email"]] },
   { group: "Send messages", items: [["widget", "Widget"], ["react", "React"], ["server", "From a server"]] },
   { group: "Operate", items: [["admin", "Manage sites"], ["configuration", "Configuration"], ["troubleshooting", "Troubleshooting"]] },
   { group: "Reference", items: [["api", "HTTP API"], ["security", "Security model"], ["development", "Local development"]] },
