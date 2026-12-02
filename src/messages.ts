@@ -273,7 +273,9 @@ export async function setStatus(env: Env, message: MessageRow, status: MessageSt
 /** Retries failed notifications and applies the retention policy. Runs from the cron trigger. */
 export async function maintenance(env: Env): Promise<{ retried: number; deleted: number }> {
   const { results } = await env.DB.prepare(
-    `SELECT * FROM messages WHERE notified_at IS NULL AND notify_attempts BETWEEN 1 AND 5
+    // Attempts 0 means the run that stored the message ended before notifying it (for example at the CPU limit).
+    `SELECT * FROM messages WHERE notified_at IS NULL
+       AND (notify_attempts BETWEEN 1 AND 5 OR (notify_attempts = 0 AND created_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-5 minutes')))
        AND created_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 days') ORDER BY id LIMIT 25`,
   ).all<MessageRow>();
   for (const message of results) {

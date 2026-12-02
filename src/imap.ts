@@ -10,7 +10,7 @@ import { intVar, type Env } from "./env";
 export class ImapClient {
   private reader: ReadableStreamDefaultReader<Uint8Array>;
   private writer: WritableStreamDefaultWriter<Uint8Array>;
-  private buffer = new Uint8Array(0);
+  private buffer: Uint8Array = new Uint8Array(0);
   private tag = 0;
 
   constructor(readable: ReadableStream<Uint8Array>, writable: WritableStream<Uint8Array>) {
@@ -18,32 +18,46 @@ export class ImapClient {
     this.writer = writable.getWriter();
   }
 
-  private async fill(): Promise<void> {
+  private async next(): Promise<Uint8Array> {
     const { value, done } = await this.reader.read();
     if (done) throw new Error("IMAP connection closed");
-    const next = new Uint8Array(this.buffer.length + value.length);
-    next.set(this.buffer);
-    next.set(value, this.buffer.length);
-    this.buffer = next;
+    return value;
   }
 
   private async readLine(): Promise<string> {
+    // Lines are short; only the buffered tail is scanned, with native indexOf.
+    let from = 0;
     for (;;) {
-      const end = this.buffer.findIndex((b, i) => b === 13 && this.buffer[i + 1] === 10);
-      if (end >= 0) {
-        const line = latin1(this.buffer.subarray(0, end));
-        this.buffer = this.buffer.slice(end + 2);
-        return line;
+      for (let i = this.buffer.indexOf(13, from); i >= 0; i = this.buffer.indexOf(13, i + 1)) {
+        if (this.buffer[i + 1] === 10) {
+          const line = latin1(this.buffer.subarray(0, i));
+          this.buffer = this.buffer.subarray(i + 2);
+          return line;
+        }
       }
-      await this.fill();
+      from = Math.max(0, this.buffer.length - 1);
+      const chunk = await this.next();
+      const joined = new Uint8Array(this.buffer.length + chunk.length);
+      joined.set(this.buffer);
+      joined.set(chunk, this.buffer.length);
+      this.buffer = joined;
     }
   }
 
+  /** Reads exactly n bytes into one preallocated array, so large literals are copied once. */
   private async readBytes(n: number): Promise<Uint8Array> {
-    while (this.buffer.length < n) await this.fill();
-    const bytes = this.buffer.slice(0, n);
-    this.buffer = this.buffer.slice(n);
-    return bytes;
+    const out = new Uint8Array(n);
+    let filled = Math.min(n, this.buffer.length);
+    out.set(this.buffer.subarray(0, filled));
+    this.buffer = this.buffer.subarray(filled);
+    while (filled < n) {
+      const chunk = await this.next();
+      const take = Math.min(n - filled, chunk.length);
+      out.set(chunk.subarray(0, take), filled);
+      filled += take;
+      if (take < chunk.length) this.buffer = chunk.subarray(take);
+    }
+    return out;
   }
 
   /** Reads the server greeting. */
@@ -139,10 +153,10 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, what: string): P
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+const LATIN1 = new TextDecoder("latin1");
+
 function latin1(bytes: Uint8Array): string {
-  let s = "";
-  for (const b of bytes) s += String.fromCharCode(b);
-  return s;
+  return LATIN1.decode(bytes);
 }
 
 /** An IMAP quoted string. */
