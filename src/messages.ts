@@ -152,6 +152,8 @@ export function formatTime(iso: string, lang: Lang): string {
   return `${iso.replace("T", " ").slice(0, 16)} UTC`;
 }
 
+const RLM = "\u200f";
+
 /** Room left for the body in one chat message once headers and escaping are added. */
 const BODY_PREVIEW = 3000;
 
@@ -161,16 +163,18 @@ export function messageScreen(platform: Platform, site: Pick<SiteRow, "name">, m
   const viaEmail = m.email_message_id != null;
   // Cut before escaping, so clip() never splits an HTML entity.
   const body = m.body.length > BODY_PREVIEW ? `${m.body.slice(0, BODY_PREVIEW)}\n${t.truncated(m.body.length)}` : m.body;
-  const lines = [
+  const header = [
     `${viaEmail ? "📧" : "📬"} ${f.b(site.name)} · #${m.id} · ${t.status[m.status]}`,
     `${t.from}: ${m.name ? f.b(m.name) : t.anonymous}${m.email ? ` ${f.esc(`<${m.email}>`)}` : ""}`,
     ...(m.subject ? [`${t.subject}: ${f.b(m.subject)}`] : []),
     ...(m.page ? [`${t.page}: ${f.esc(m.page)}`] : []),
     ...(m.email_date ? [`${t.sent}: ${f.esc(formatTime(m.email_date, lang))}`] : []),
     `${t.at}: ${f.esc(formatTime(m.created_at, lang))}${viaEmail ? t.viaEmail : m.source === "server" ? t.viaApi : ""}`,
-    "",
-    f.esc(body),
   ];
+  // Chat apps pick each line's direction from its first letter. A leading
+  // right-to-left mark right-aligns Persian headers that start with an emoji
+  // or a Latin name; the body keeps its own direction.
+  const lines = [...(lang === "fa" ? header.map((line) => `${RLM}${line}`) : header), "", f.esc(body)];
 
   const actions =
     m.status === "new"

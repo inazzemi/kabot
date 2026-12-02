@@ -215,6 +215,10 @@ describe("Persian screens", () => {
       email_message_id: "<1@b.c>", email_date: "2026-12-02T08:30:00.000Z", created_at: "2026-12-02T08:31:00.000Z" };
     const screen = messageScreen("telegram", { name: "Mail" }, row, "fa");
     expect(screen.text).toContain("از طرف: <b>Ali</b>");
+    const [first, second] = screen.text.split("\n");
+    expect(first.startsWith("‏📧")).toBe(true);
+    expect(second.startsWith("‏از طرف")).toBe(true);
+    expect(screen.text.endsWith("\n\nx")).toBe(true);
     expect(screen.text).toContain("موضوع: <b>Hi</b>");
     expect(screen.text).toContain("تاریخ ارسال: ");
     expect(screen.text).toContain("آذر");
