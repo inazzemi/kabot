@@ -41,11 +41,11 @@ The corporate mailbox stays where it is. Its provider keeps filtering spam and o
 
 ## Or poll the mailbox over IMAP
 
-Forwarding can fail: when a mail server forwards email from an outside sender, Email Routing may reject it for failing SPF. Instead, the Worker can read the mailbox itself every minute over IMAP with TLS:
+Forwarding can fail: when a mail server forwards email from an outside sender, Email Routing may reject it for failing SPF. Instead, the Worker can read the mailbox itself on a schedule over IMAP with TLS:
 
 ```toml
 [triggers]
-crons = ["* * * * *"]
+crons = ["*/5 * * * *"]
 
 [vars]
 EMAIL_SITE_ID = "corp-mail"
@@ -58,7 +58,9 @@ npx wrangler secret put IMAP_PASSWORD_1   # password of the first user in IMAP_U
 npx wrangler secret put IMAP_PASSWORD_2   # and so on
 ```
 
-The folder is opened read-only and messages are fetched with `BODY.PEEK`, so they stay unread. The first run only records the newest message; from then on each new email is posted once. Up to 10 emails per mailbox are taken per minute. The server needs a valid TLS certificate. `IMAP_PORT` (default 993) and `IMAP_FOLDER` (default `INBOX`) are optional. Forwarding and polling can run together: an email that arrives both ways is posted once.
+The folder is opened read-only and messages are fetched with `BODY.PEEK`, so they stay unread. The first run only records the newest message; from then on each new email is posted once. Up to 15 emails per mailbox are taken per run. The server needs a valid TLS certificate. `IMAP_PORT` (default 993) and `IMAP_FOLDER` (default `INBOX`) are optional. Forwarding and polling can run together: an email that arrives both ways is posted once.
+
+Two admin calls help: `POST /admin/imap/poll` runs a poll now and returns the result, and `POST /admin/imap/backfill` with `{"days": 3, "after": 0, "limit": 5}` posts older email in batches (repeat with `"after": next` until `done` is true).
 
 ## Variables
 

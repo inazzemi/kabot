@@ -97,6 +97,17 @@ export class ImapClient {
     return [...new Set(uids)].sort((a, b) => a - b);
   }
 
+  /** UIDs of messages received on or after a date, oldest first. */
+  async uidsSince(date: Date): Promise<number[]> {
+    const { lines } = await this.command(`UID SEARCH SINCE ${imapDate(date)}`);
+    const uids = lines
+      .filter((l) => /^\* SEARCH/i.test(l))
+      .flatMap((l) => l.slice(8).trim().split(/\s+/))
+      .map(Number)
+      .filter((u) => Number.isSafeInteger(u) && u > 0);
+    return [...new Set(uids)].sort((a, b) => a - b);
+  }
+
   /** The raw RFC 822 message with this UID, without setting \Seen. */
   async fetchRaw(uid: number): Promise<Uint8Array | null> {
     const { literals } = await this.command(`UID FETCH ${uid} (UID BODY.PEEK[])`);
@@ -110,6 +121,22 @@ export class ImapClient {
       // The server may close the connection before replying.
     }
   }
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** A date in IMAP's SEARCH format, such as 29-Nov-2026. */
+export function imapDate(date: Date): string {
+  return `${date.getUTCDate()}-${MONTHS[date.getUTCMonth()]}-${date.getUTCFullYear()}`;
+}
+
+/** Rejects when a promise takes longer than `ms`, so a stalled server cannot hold a run open. */
+export function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms / 1000}s`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 function latin1(bytes: Uint8Array): string {
@@ -144,8 +171,10 @@ export function imapAccounts(env: Env): ImapAccount[] {
 
 type State = { account: string; uid_validity: number; last_uid: number };
 
-/** Most emails taken per mailbox per run, so one run stays short; the rest wait for the next minute. */
-const PER_RUN = 10;
+/** Most emails taken per mailbox per run, so one run stays short; the rest wait for the next run. */
+const PER_RUN = 15;
+/** Longest time one IMAP step may take. */
+const STEP_TIMEOUT = 30_000;
 
 /**
  * Checks one mailbox for email newer than the last UID seen and ingests it.
@@ -156,11 +185,11 @@ export async function pollAccount(env: Env, account: ImapAccount, open = openSoc
   const site = await emailSite(env);
   if (!site) throw new Error("EMAIL_SITE_ID does not name an existing site.");
   const key = `${account.user}@${account.host}/${account.folder}`;
-  const client = await open(account);
+  const client = await withTimeout(open(account), STEP_TIMEOUT, "IMAP connect");
   try {
-    await client.greeting();
-    await client.login(account.user, account.password);
-    const { uidValidity, uidNext } = await client.examine(account.folder);
+    await withTimeout(client.greeting(), STEP_TIMEOUT, "IMAP greeting");
+    await withTimeout(client.login(account.user, account.password), STEP_TIMEOUT, "IMAP login");
+    const { uidValidity, uidNext } = await withTimeout(client.examine(account.folder), STEP_TIMEOUT, "IMAP EXAMINE");
     const state = await env.DB.prepare("SELECT * FROM imap_state WHERE account = ?").bind(key).first<State>();
 
     if (!state || state.uid_validity !== uidValidity) {
@@ -172,8 +201,8 @@ export async function pollAccount(env: Env, account: ImapAccount, open = openSoc
 
     let last = state.last_uid;
     let ingested = 0;
-    for (const uid of (await client.uidsAfter(last)).slice(0, PER_RUN)) {
-      const raw = await client.fetchRaw(uid);
+    for (const uid of (await withTimeout(client.uidsAfter(last), STEP_TIMEOUT, "IMAP SEARCH")).slice(0, PER_RUN)) {
+      const raw = await withTimeout(client.fetchRaw(uid), STEP_TIMEOUT, "IMAP FETCH");
       if (raw) {
         await ingestEmail(env, site, raw.buffer as ArrayBuffer);
         ingested++;
@@ -184,12 +213,55 @@ export async function pollAccount(env: Env, account: ImapAccount, open = openSoc
     if (!ingested) await saveState(env, key, uidValidity, last, null);
     return { ingested };
   } catch (error) {
+    const message = String(error instanceof Error ? error.message : error).slice(0, 300);
+    console.error("imap_failed", key, message);
     await env.DB.prepare("UPDATE imap_state SET error = ?, checked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE account = ?")
-      .bind(String(error instanceof Error ? error.message : error).slice(0, 300), key)
+      .bind(message, key)
       .run();
     throw error;
   } finally {
-    await client.logout();
+    await withTimeout(client.logout(), 5_000, "IMAP LOGOUT").catch(() => {});
+  }
+}
+
+export type BackfillResult = { found: number; ingested: number; duplicates: number; next: number; done: boolean };
+
+/**
+ * Ingests email received since `days` ago with a UID above `after`, at most
+ * `limit` per call. Call again with `next` until `done`. Email already posted
+ * is skipped by Message-ID, so overlapping with polling is harmless.
+ */
+export async function backfillAccount(
+  env: Env,
+  account: ImapAccount,
+  opts: { days: number; after: number; limit: number },
+  open = openSocket,
+): Promise<BackfillResult> {
+  const site = await emailSite(env);
+  if (!site) throw new Error("EMAIL_SITE_ID does not name an existing site.");
+  const client = await withTimeout(open(account), STEP_TIMEOUT, "IMAP connect");
+  try {
+    await withTimeout(client.greeting(), STEP_TIMEOUT, "IMAP greeting");
+    await withTimeout(client.login(account.user, account.password), STEP_TIMEOUT, "IMAP login");
+    await withTimeout(client.examine(account.folder), STEP_TIMEOUT, "IMAP EXAMINE");
+    const since = new Date(Date.now() - opts.days * 86_400_000);
+    const all = (await withTimeout(client.uidsSince(since), STEP_TIMEOUT, "IMAP SEARCH")).filter((u) => u > opts.after);
+    const batch = all.slice(0, opts.limit);
+    let ingested = 0;
+    let duplicates = 0;
+    let next = opts.after;
+    for (const uid of batch) {
+      const raw = await withTimeout(client.fetchRaw(uid), STEP_TIMEOUT, "IMAP FETCH");
+      if (raw) {
+        const result = await ingestEmail(env, site, raw.buffer as ArrayBuffer);
+        if (result.duplicate) duplicates++;
+        else ingested++;
+      }
+      next = uid;
+    }
+    return { found: all.length, ingested, duplicates, next, done: all.length <= batch.length };
+  } finally {
+    await withTimeout(client.logout(), 5_000, "IMAP LOGOUT").catch(() => {});
   }
 }
 

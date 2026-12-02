@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Env } from "../src/env";
-import { ImapClient, imapAccounts, pollAccount, quote, type ImapAccount } from "../src/imap";
+import { backfillAccount, ImapClient, imapAccounts, imapDate, pollAccount, quote, type ImapAccount } from "../src/imap";
 import { env, mockOutbound, pairedSite } from "./helpers";
 
 let out: ReturnType<typeof mockOutbound>;
@@ -45,6 +45,8 @@ function fakeServer(mailbox: Map<number, string>, uidValidity = 7) {
           // Real servers also return the newest UID when none is in range.
           if (!hits.length && uids.length) hits.push(uids.at(-1)!);
           await send(`* SEARCH ${hits.join(" ")}\r\n${tag} OK search done\r\n`);
+        } else if (/^UID SEARCH SINCE /.test(cmd)) {
+          await send(`* SEARCH ${uids.join(" ")}\r\n${tag} OK search done\r\n`);
         } else if (/^UID FETCH (\d+)/.test(cmd)) {
           const uid = Number(cmd.match(/FETCH (\d+)/)![1]);
           const raw = enc.encode(mailbox.get(uid)!);
@@ -96,6 +98,25 @@ describe("IMAP polling", () => {
       ["c@x", "three", 993, "INBOX"],
     ]);
     expect(imapAccounts({} as Env)).toEqual([]);
+  });
+
+  it("backfills older email in batches and skips what was already posted", async () => {
+    const site = await pairedSite("telegram", 4302);
+    const vars = { ...env, EMAIL_SITE_ID: site.id } as Env;
+    const mailbox = new Map([1, 2, 3].map((u) => [u, rfc822(`bf-${u}`, `Old ${u}`)] as [number, string]));
+    out.clear();
+
+    const first = await backfillAccount(vars, account, { days: 3, after: 0, limit: 2 }, fakeServer(mailbox).open);
+    expect(first).toEqual({ found: 3, ingested: 2, duplicates: 0, next: 2, done: false });
+    const second = await backfillAccount(vars, account, { days: 3, after: first.next, limit: 2 }, fakeServer(mailbox).open);
+    expect(second).toEqual({ found: 1, ingested: 1, duplicates: 0, next: 3, done: true });
+    const again = await backfillAccount(vars, account, { days: 3, after: 0, limit: 5 }, fakeServer(mailbox).open);
+    expect(again).toMatchObject({ ingested: 0, duplicates: 3, done: true });
+    expect(out.sent()).toHaveLength(3);
+  });
+
+  it("formats IMAP search dates", () => {
+    expect(imapDate(new Date("2026-11-29T10:00:00Z"))).toBe("29-Nov-2026");
   });
 
   it("quotes IMAP strings", () => {

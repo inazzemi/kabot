@@ -2,6 +2,7 @@ import { createBotApi } from "./bot/api";
 import { webhookHeaderSecret, webhookPathSecret } from "./bot/webhook";
 import { timingSafeEqual } from "./crypto";
 import { emailSite, ingestEmail } from "./email";
+import { backfillAccount, imapAccounts, pollImap } from "./imap";
 import { configuredBots, requireSecret, type Env, type Platform } from "./env";
 import { bearer, HttpError, json, readJson } from "./http";
 import { createPairingCode, getSite, issueApiKey, revokeApiKey, siteColumns, SITE_ID, toSite, type SiteRow } from "./sites";
@@ -67,6 +68,24 @@ export async function handleAdmin(request: Request, env: Env, path: string[]): P
     if (!raw.byteLength || raw.byteLength > MAX_IMPORT_BYTES) throw new HttpError(400, "bad_request", "Send one raw email of at most 25 MB.");
     const result = await ingestEmail(env, site, raw);
     return json(result.duplicate ? 200 : 201, { ok: true, ...result });
+  }
+
+  // Runs one IMAP poll now and reports the result, instead of waiting for the cron trigger.
+  if (resource === "imap" && id === "poll" && !sub && method === "POST") {
+    return json(200, { ok: true, result: await pollImap(env) });
+  }
+
+  // Ingests older email from one IMAP mailbox in batches: call again with `after: next` until `done`.
+  if (resource === "imap" && id === "backfill" && !sub && method === "POST") {
+    const input = await readJson(request, 1024);
+    const accounts = imapAccounts(env);
+    const index = typeof input.account === "number" ? input.account : 0;
+    const account = accounts[index];
+    if (!account) throw new HttpError(404, "not_found", "No IMAP account with that index is configured.");
+    const days = typeof input.days === "number" && input.days > 0 && input.days <= 30 ? input.days : 3;
+    const after = typeof input.after === "number" && input.after >= 0 ? input.after : 0;
+    const limit = typeof input.limit === "number" && input.limit > 0 && input.limit <= 20 ? input.limit : 5;
+    return json(200, { ok: true, account: account.user, ...(await backfillAccount(env, account, { days, after, limit })) });
   }
 
   if (resource === "sites" && !id) {

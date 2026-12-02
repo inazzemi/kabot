@@ -45,9 +45,9 @@ enabled = true
 [env.mail]
 name = "kabot-mail"
 
-# Every minute: polls IMAP and, every tenth minute, runs maintenance.
+# Every 5 minutes: polls IMAP and, every tenth minute, runs maintenance.
 [env.mail.triggers]
-crons = ["* * * * *"]
+crons = ["*/5 * * * *"]
 
 [[env.mail.d1_databases]]
 binding = "DB"
@@ -71,4 +71,4 @@ RETENTION_DAYS = "0"
 EMAIL_SITE_ID = "corp-mail"
 LANGUAGE = "fa"
 IMAP_HOST = "mail.istasazeh-co.com"
-# IMAP_USERS = "info@istasazeh-co.com"  # polling paused
+IMAP_USERS = "info@istasazeh-co.com"
