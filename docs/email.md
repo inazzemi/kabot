@@ -30,7 +30,10 @@ The corporate mailbox stays where it is. Its provider keeps filtering spam and o
    npm run deploy
    ```
 
-3. **Enable Email Routing** on a domain in Cloudflare (dashboard → the domain → **Email** → **Email Routing**). A subdomain such as `tg.example.com` keeps the main domain's MX records untouched.
+3. **Enable Email Routing** on a domain in Cloudflare (dashboard → the domain → **Email** → **Email Routing**).
+
+   > [!WARNING]
+   > If the corporate mailbox lives on this same domain, do **not** let the Email Routing setup replace the domain's own MX records: all company mail would then go to Cloudflare instead of your mail provider. Use a subdomain instead (**Email Routing → Settings → Subdomains**, which adds MX records only for, say, `tg.example.com`), or a separate domain that receives no other mail.
 
 4. **Route an address to the Worker**: **Email Routing → Routing rules → Create address**, for example `inbox@tg.example.com`, action **Send to a Worker**, Worker **kabot**.
 
@@ -41,7 +44,7 @@ The corporate mailbox stays where it is. Its provider keeps filtering spam and o
 | Variable | Description |
 | --- | --- |
 | `EMAIL_SITE_ID` | Site whose chats receive email. Unset rejects every email. |
-| `EMAIL_ALLOWED_SENDERS` | Optional. Comma-separated envelope senders or `@domains`, for example `@corp.example`. Others are rejected. |
+| `EMAIL_ALLOWED_SENDERS` | Optional. Comma-separated envelope senders or `@domains`. Others are rejected. Forwarding often rewrites the envelope sender (Gmail uses `name+caf_=…@your-domain`, Microsoft 365 uses SRS addresses), so deploy without it first, read the real sender in **Email Routing → Activity log**, then set it. |
 | `EMAIL_FORWARD_TO` | Optional. When the domain's MX points at Cloudflare itself, a verified destination address that also gets every email, so nothing is lost. |
 
 ## What arrives

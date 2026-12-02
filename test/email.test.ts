@@ -128,5 +128,6 @@ describe("email helpers", () => {
 
   it("converts HTML to text", () => {
     expect(htmlToText("<p>a</p><p>b<br>c</p>").trim()).toBe("a\nb\nc");
+    expect(htmlToText('<a href="https://x.example/ok">Confirm</a> &#8211; &#x2713;')).toBe("Confirm (https://x.example/ok) – ✓");
   });
 });
