@@ -33,9 +33,35 @@ crons = ["*/10 * * * *"]
 DAILY_LIMIT_PER_IP = "20"
 RETENTION_DAYS = "0"
 # Email to Telegram (docs/email.md). Set EMAIL_SITE_ID to the site whose chats receive email.
-EMAIL_SITE_ID = "corp-mail"
+# EMAIL_SITE_ID = "corp-mail"
 # EMAIL_ALLOWED_SENDERS = "@corp.example"
 # EMAIL_FORWARD_TO = "inbox@corp.example"
 
 [observability]
 enabled = true
+
+# Separate deployment for corporate email: its own Worker, database and bot.
+# Deploy with `npx wrangler deploy --env mail`.
+[env.mail]
+name = "kabot-mail"
+
+[[env.mail.d1_databases]]
+binding = "DB"
+database_name = "kabot-mail"
+database_id = "1e9154a6-bb01-446b-8055-828e2bc0e4c4"
+migrations_dir = "migrations"
+
+[[env.mail.ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "7303"
+simple = { limit = 5, period = 60 }
+
+[[env.mail.ratelimits]]
+name = "SERVER_RATE_LIMITER"
+namespace_id = "7304"
+simple = { limit = 60, period = 60 }
+
+[env.mail.vars]
+DAILY_LIMIT_PER_IP = "20"
+RETENTION_DAYS = "0"
+EMAIL_SITE_ID = "corp-mail"
