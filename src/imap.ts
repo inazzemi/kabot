@@ -169,10 +169,12 @@ export function imapAccounts(env: Env): ImapAccount[] {
     });
 }
 
-type State = { account: string; uid_validity: number; last_uid: number };
+type State = { account: string; uid_validity: number; last_uid: number; pending_uid: number | null; pending_tries: number };
 
 /** Most emails taken per mailbox per run, so one run stays short; the rest wait for the next run. */
-const PER_RUN = 15;
+const PER_RUN = 3;
+/** Runs that may die on the same email before it is skipped. */
+const MAX_TRIES = 2;
 /** Longest time one IMAP step may take. */
 const STEP_TIMEOUT = 30_000;
 
@@ -202,10 +204,17 @@ export async function pollAccount(env: Env, account: ImapAccount, open = openSoc
     let last = state.last_uid;
     let ingested = 0;
     for (const uid of (await withTimeout(client.uidsAfter(last), STEP_TIMEOUT, "IMAP SEARCH")).slice(0, PER_RUN)) {
-      const raw = await withTimeout(client.fetchRaw(uid), STEP_TIMEOUT, "IMAP FETCH");
-      if (raw) {
-        await ingestEmail(env, site, raw.buffer as ArrayBuffer);
-        ingested++;
+      // A run killed mid-email (CPU or memory limit) leaves pending_uid set; give up after MAX_TRIES.
+      const tries = state.pending_uid === uid ? state.pending_tries + 1 : 1;
+      if (tries > MAX_TRIES) {
+        console.error("imap_skipped", key, uid);
+      } else {
+        await env.DB.prepare("UPDATE imap_state SET pending_uid = ?, pending_tries = ? WHERE account = ?").bind(uid, tries, key).run();
+        const raw = await withTimeout(client.fetchRaw(uid), STEP_TIMEOUT, "IMAP FETCH");
+        if (raw) {
+          await ingestEmail(env, site, raw.buffer as ArrayBuffer);
+          ingested++;
+        }
       }
       last = uid;
       await saveState(env, key, uidValidity, last, null);
@@ -268,7 +277,8 @@ export async function backfillAccount(
 async function saveState(env: Env, key: string, uidValidity: number, lastUid: number, error: string | null): Promise<void> {
   await env.DB.prepare(
     `INSERT INTO imap_state (account, uid_validity, last_uid, error, checked_at) VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-     ON CONFLICT (account) DO UPDATE SET uid_validity = excluded.uid_validity, last_uid = excluded.last_uid, error = excluded.error, checked_at = excluded.checked_at`,
+     ON CONFLICT (account) DO UPDATE SET uid_validity = excluded.uid_validity, last_uid = excluded.last_uid, error = excluded.error,
+       checked_at = excluded.checked_at, pending_uid = NULL, pending_tries = 0`,
   )
     .bind(key, uidValidity, lastUid, error)
     .run();

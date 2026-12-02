@@ -100,6 +100,24 @@ describe("IMAP polling", () => {
     expect(imapAccounts({} as Env)).toEqual([]);
   });
 
+  it("skips an email that keeps killing the run", async () => {
+    const site = await pairedSite("telegram", 4303);
+    const vars = { ...env, EMAIL_SITE_ID: site.id } as Env;
+    const mailbox = new Map([[20, rfc822("p-20", "Start")]]);
+    await pollAccount(vars, account, fakeServer(mailbox).open);
+    mailbox.set(21, rfc822("p-21", "Too big"));
+    mailbox.set(22, rfc822("p-22", "Fine"));
+    // Simulate two runs that died while ingesting UID 21.
+    const key = `${account.user}@${account.host}/${account.folder}`;
+    await env.DB.prepare("UPDATE imap_state SET pending_uid = 21, pending_tries = 2 WHERE account = ?").bind(key).run();
+    out.clear();
+
+    expect(await pollAccount(vars, account, fakeServer(mailbox).open)).toEqual({ ingested: 1 });
+    expect(out.sent().map((c) => c.payload.text)).toEqual([expect.stringContaining("Fine")]);
+    const state = await env.DB.prepare("SELECT last_uid, pending_uid FROM imap_state WHERE account = ?").bind(key).first<any>();
+    expect(state).toEqual({ last_uid: 22, pending_uid: null });
+  });
+
   it("backfills older email in batches and skips what was already posted", async () => {
     const site = await pairedSite("telegram", 4302);
     const vars = { ...env, EMAIL_SITE_ID: site.id } as Env;
