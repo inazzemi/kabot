@@ -1,6 +1,7 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { htmlToText, senderAllowed } from "../src/email";
+import { formatTime, messageScreen } from "../src/messages";
 import type { Env } from "../src/env";
 import worker from "../src/index";
 import { admin, BASE, call, env, mockOutbound, pairedSite } from "./helpers";
@@ -205,6 +206,21 @@ describe("attachments and import", () => {
     } finally {
       (env as any).EMAIL_SITE_ID = original;
     }
+  });
+});
+
+describe("Persian screens", () => {
+  it("labels fields in Persian and shows Tehran time in the Persian calendar", () => {
+    const row: any = { id: 7, name: "Ali", email: "a@b.c", subject: "Hi", page: "", body: "x", source: "server", status: "new",
+      email_message_id: "<1@b.c>", email_date: "2026-12-02T08:30:00.000Z", created_at: "2026-12-02T08:31:00.000Z" };
+    const screen = messageScreen("telegram", { name: "Mail" }, row, "fa");
+    expect(screen.text).toContain("از طرف: <b>Ali</b>");
+    expect(screen.text).toContain("موضوع: <b>Hi</b>");
+    expect(screen.text).toContain("تاریخ ارسال: ");
+    expect(screen.text).toContain("آذر");
+    expect(screen.keyboard!.inline_keyboard[0][0].text).toBe("✅ خوانده شد");
+    expect(formatTime("2026-12-02T08:30:00.000Z", "fa")).toContain("۱۲:۰۰");
+    expect(formatTime("2026-12-02T08:30:00.000Z", "en")).toBe("2026-12-02 08:30 UTC");
   });
 });
 

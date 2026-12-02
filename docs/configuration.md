@@ -48,6 +48,7 @@ Variables are set in `wrangler.toml` under `[vars]` and take effect on the next 
 | `BALE_API_BASE` | `https://tapi.bale.ai` | Bale Bot API address. |
 | `EMAIL_SITE_ID` | unset | Site that receives [email](email.md). Unset rejects all email. |
 | `EMAIL_ALLOWED_SENDERS` | unset | Comma-separated envelope senders or `@domains` allowed to send email. Unset allows all. |
+| `LANGUAGE` | `en` | `fa` shows messages in Persian, with dates in the Persian calendar and Tehran time. |
 | `EMAIL_FORWARD_TO` | unset | Verified Email Routing destination that also gets a copy of each email. |
 
 Example:

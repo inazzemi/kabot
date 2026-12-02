@@ -92,33 +92,92 @@ export async function submitMessage(ctx: SubmitContext, input: Record<string, un
   return { id: message.id };
 }
 
-const STATUS_LABEL: Record<MessageStatus, string> = { new: "🔵 New", read: "✅ Read", archived: "🗄 Archived" };
+export type Lang = "en" | "fa";
+
+/** LANGUAGE var: "fa" shows message screens in Persian with Tehran time; anything else is English. */
+export function langOf(env: Pick<Env, "LANGUAGE">): Lang {
+  return env.LANGUAGE?.trim().toLowerCase() === "fa" ? "fa" : "en";
+}
+
+const TEXT = {
+  en: {
+    status: { new: "🔵 New", read: "✅ Read", archived: "🗄 Archived" } as Record<MessageStatus, string>,
+    from: "From",
+    anonymous: "Anonymous",
+    subject: "Subject",
+    page: "Page",
+    sent: "Sent",
+    at: "At",
+    viaEmail: " · via email",
+    viaApi: " · via API",
+    truncated: (n: number) => `… (truncated, ${n} characters)`,
+    markRead: "✅ Mark read",
+    markUnread: "🔵 Mark unread",
+    archive: "🗄 Archive",
+    unarchive: "📥 Unarchive",
+  },
+  fa: {
+    status: { new: "🔵 جدید", read: "✅ خوانده‌شده", archived: "🗄 بایگانی" } as Record<MessageStatus, string>,
+    from: "از طرف",
+    anonymous: "ناشناس",
+    subject: "موضوع",
+    page: "صفحه",
+    sent: "تاریخ ارسال",
+    at: "دریافت",
+    viaEmail: " · از ایمیل",
+    viaApi: " · از API",
+    truncated: (n: number) => `… (ادامه دارد، ${n} کاراکتر)`,
+    markRead: "✅ خوانده شد",
+    markUnread: "🔵 خوانده‌نشده",
+    archive: "🗄 بایگانی",
+    unarchive: "📥 خروج از بایگانی",
+  },
+};
+
+const FA_DATE = new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
+  timeZone: "Asia/Tehran",
+  year: "numeric",
+  month: "long",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+/** An ISO timestamp as "2026-12-02 11:57 UTC", or in the Persian calendar and Tehran time. */
+export function formatTime(iso: string, lang: Lang): string {
+  if (lang === "fa") {
+    const time = Date.parse(iso);
+    if (Number.isFinite(time)) return FA_DATE.format(time);
+  }
+  return `${iso.replace("T", " ").slice(0, 16)} UTC`;
+}
 
 /** Room left for the body in one chat message once headers and escaping are added. */
 const BODY_PREVIEW = 3000;
 
-export function messageScreen(platform: Platform, site: Pick<SiteRow, "name">, m: MessageRow): Screen {
+export function messageScreen(platform: Platform, site: Pick<SiteRow, "name">, m: MessageRow, lang: Lang = "en"): Screen {
   const f = formatter(platform);
+  const t = TEXT[lang];
   const viaEmail = m.email_message_id != null;
   // Cut before escaping, so clip() never splits an HTML entity.
-  const body = m.body.length > BODY_PREVIEW ? `${m.body.slice(0, BODY_PREVIEW)}\n… (truncated, ${m.body.length} characters)` : m.body;
+  const body = m.body.length > BODY_PREVIEW ? `${m.body.slice(0, BODY_PREVIEW)}\n${t.truncated(m.body.length)}` : m.body;
   const lines = [
-    `${viaEmail ? "📧" : "📬"} ${f.b(site.name)} · #${m.id} · ${STATUS_LABEL[m.status]}`,
-    `From: ${m.name ? f.b(m.name) : "Anonymous"}${m.email ? ` ${f.esc(`<${m.email}>`)}` : ""}`,
-    ...(m.subject ? [`Subject: ${f.b(m.subject)}`] : []),
-    ...(m.page ? [`Page: ${f.esc(m.page)}`] : []),
-    ...(m.email_date ? [`Sent: ${f.esc(m.email_date.replace("T", " ").slice(0, 16))} UTC`] : []),
-    `At: ${f.esc(m.created_at.replace("T", " ").slice(0, 16))} UTC${viaEmail ? " · via email" : m.source === "server" ? " · via API" : ""}`,
+    `${viaEmail ? "📧" : "📬"} ${f.b(site.name)} · #${m.id} · ${t.status[m.status]}`,
+    `${t.from}: ${m.name ? f.b(m.name) : t.anonymous}${m.email ? ` ${f.esc(`<${m.email}>`)}` : ""}`,
+    ...(m.subject ? [`${t.subject}: ${f.b(m.subject)}`] : []),
+    ...(m.page ? [`${t.page}: ${f.esc(m.page)}`] : []),
+    ...(m.email_date ? [`${t.sent}: ${f.esc(formatTime(m.email_date, lang))}`] : []),
+    `${t.at}: ${f.esc(formatTime(m.created_at, lang))}${viaEmail ? t.viaEmail : m.source === "server" ? t.viaApi : ""}`,
     "",
     f.esc(body),
   ];
 
   const actions =
     m.status === "new"
-      ? [btn("✅ Mark read", `r:${m.id}`), btn("🗄 Archive", `a:${m.id}`)]
+      ? [btn(t.markRead, `r:${m.id}`), btn(t.archive, `a:${m.id}`)]
       : m.status === "read"
-        ? [btn("🔵 Mark unread", `u:${m.id}`), btn("🗄 Archive", `a:${m.id}`)]
-        : [btn("📥 Unarchive", `r:${m.id}`)];
+        ? [btn(t.markUnread, `u:${m.id}`), btn(t.archive, `a:${m.id}`)]
+        : [btn(t.unarchive, `r:${m.id}`)];
   return { text: lines.join("\n"), keyboard: { inline_keyboard: [actions] } };
 }
 
@@ -151,7 +210,7 @@ export async function notifyMessage(env: Env, site: SiteRow, message: MessageRow
     try {
       const sent = await api.call<{ message_id: number }>("sendMessage", {
         chat_id: sub.chat_id,
-        ...screenPayload(sub.platform, messageScreen(sub.platform, site, message)),
+        ...screenPayload(sub.platform, messageScreen(sub.platform, site, message, langOf(env))),
       });
       await env.DB.prepare("INSERT OR IGNORE INTO deliveries (message_id, platform, chat_id, bot_message_id) VALUES (?, ?, ?, ?)")
         .bind(message.id, sub.platform, sub.chat_id, sent.message_id)
@@ -197,7 +256,7 @@ export async function setStatus(env: Env, message: MessageRow, status: MessageSt
         await api.call("editMessageText", {
           chat_id: d.chat_id,
           message_id: d.bot_message_id,
-          ...screenPayload(d.platform, messageScreen(d.platform, site, updated)),
+          ...screenPayload(d.platform, messageScreen(d.platform, site, updated, langOf(env))),
         });
       } catch {
         // The copy was deleted or is unchanged; the status change itself succeeded.

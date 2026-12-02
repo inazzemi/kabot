@@ -1,7 +1,7 @@
 import { hmac, timingSafeEqual } from "../crypto";
 import { botConfig, requireSecret, type Env, type Platform } from "../env";
 import { json } from "../http";
-import { getMessage, messageScreen, setStatus, type MessageRow, type MessageStatus } from "../messages";
+import { getMessage, langOf, messageScreen, setStatus, type MessageRow, type MessageStatus } from "../messages";
 import { getSite, isSubscribed, redeemPairingCode, sitesForChat } from "../sites";
 import { createBotApi, type BotApi } from "./api";
 import { btn, formatter, screenPayload, type Screen } from "./format";
@@ -176,7 +176,7 @@ async function handleCallback(ctx: Ctx, query: NonNullable<Update["callback_quer
     await answer();
     const sent = await ctx.api.call<{ message_id: number }>("sendMessage", {
       chat_id: chatId,
-      ...screenPayload(ctx.platform, messageScreen(ctx.platform, site ?? { name: message.site_id }, message)),
+      ...screenPayload(ctx.platform, messageScreen(ctx.platform, site ?? { name: message.site_id }, message, langOf(ctx.env))),
     });
     await ctx.env.DB.prepare("INSERT OR REPLACE INTO deliveries (message_id, platform, chat_id, bot_message_id) VALUES (?, ?, ?, ?)")
       .bind(message.id, ctx.platform, chatId, sent.message_id)

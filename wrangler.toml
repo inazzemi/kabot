@@ -65,3 +65,4 @@ simple = { limit = 60, period = 60 }
 DAILY_LIMIT_PER_IP = "20"
 RETENTION_DAYS = "0"
 EMAIL_SITE_ID = "corp-mail"
+LANGUAGE = "fa"

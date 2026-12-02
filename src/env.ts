@@ -29,6 +29,9 @@ export type Env = {
   EMAIL_FORWARD_TO?: string;
   /** Optional comma-separated envelope senders or @domains allowed to send email. Empty allows all. */
   EMAIL_ALLOWED_SENDERS?: string;
+
+  /** "fa" shows message screens in Persian with Tehran time. Default English. */
+  LANGUAGE?: string;
 };
 
 export const DEFAULT_API_BASE: Record<Platform, string> = {
